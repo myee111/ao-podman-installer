@@ -1,0 +1,38 @@
+[Unit]
+Description=Automation Orchestrator Temporal
+After=ao-postgres.service
+
+[Container]
+Image={{ ao_image_temporal }}
+ContainerName=temporal
+{% if ao_pod_enabled %}
+Pod=ao.pod
+{% else %}
+Network=ao
+NetworkAlias=temporal.ao.svc
+{% endif %}
+Environment=TMPDIR=/tmp
+Environment=TEMPORAL_NUM_HISTORY_SHARDS=512
+Environment=TEMPORAL_DB_HOST=postgres.ao.svc
+Environment=TEMPORAL_DB_PORT=5432
+Environment=TEMPORAL_DB_NAME=temporal
+Environment=TEMPORAL_DB_USER=ao_orchestrator
+Environment=TEMPORAL_DB_TLS_ENABLED=false
+Environment=TEMPORAL_DB_TLS_ENABLE_HOST_VERIFICATION=false
+Environment=GOMEMLIMIT=3865470566B
+Secret=pg-app-password,type=env,target=TEMPORAL_DB_PWD
+Secret=temporal-tls.crt,type=mount,target=/certs/service/tls.crt
+Secret=temporal-tls.key,type=mount,target=/certs/service/tls.key
+Secret=ao-ca.crt,type=mount,target=/certs/ca/ca.crt
+Volume={{ ao_root }}/config/temporal:/etc/temporal/config:ro,Z
+Volume={{ ao_root }}/config/start-temporal.sh:/opt/start-temporal.sh:ro,Z
+Entrypoint=/opt/start-temporal.sh
+Tmpfs=/tmp
+Memory={{ ao_mem_temporal }}m
+
+[Service]
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

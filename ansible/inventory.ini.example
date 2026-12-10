@@ -1,0 +1,3 @@
+# Copy to inventory.ini and edit. Any SSH-reachable RHEL 10 host works.
+[aoservers]
+ao ansible_host=ao.example.com ansible_user=ansible

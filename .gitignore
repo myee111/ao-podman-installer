@@ -1,0 +1,5 @@
+# machine-local inventory and vars
+ansible/inventory.ini
+ansible/group_vars/all.yml
+.DS_Store
+.work/

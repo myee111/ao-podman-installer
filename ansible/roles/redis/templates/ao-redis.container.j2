@@ -1,0 +1,26 @@
+[Unit]
+Description=Automation Orchestrator Redis
+
+[Container]
+Image={{ ao_image_redis }}
+ContainerName=redis
+{% if ao_pod_enabled %}
+Pod=ao.pod
+{% else %}
+Network=ao
+NetworkAlias=redis.ao.svc
+{% endif %}
+Volume={{ ao_root }}/config/redis-start.sh:/opt/redis.sh:ro,Z
+Entrypoint=/opt/redis.sh
+Secret=redis-password,type=env,target=REDIS_PASSWORD
+Tmpfs=/tmp
+ReadOnly=true
+DropCapability=ALL
+Memory={{ ao_mem_redis }}m
+
+[Service]
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

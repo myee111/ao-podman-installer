@@ -1,0 +1,82 @@
+---
+# Root-level bits: packages, sysctl, linger, directories.
+- name: Install packages
+  become: true
+  ansible.builtin.dnf:
+    name:
+      - podman
+      - openssl
+    state: present
+
+- name: Allow rootless networking to publish port 443 (ip_unprivileged_port_start)
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/80-ao-unprivileged-ports.conf
+    content: "net.ipv4.ip_unprivileged_port_start=80\n"
+    mode: "0644"
+
+- name: Apply the sysctl now
+  become: true
+  ansible.builtin.sysctl:
+    name: net.ipv4.ip_unprivileged_port_start
+    value: "80"
+    sysctl_set: true
+    reload: false
+
+- name: Enable lingering so user services survive reboot and logout
+  become: true
+  ansible.builtin.command: loginctl enable-linger {{ ao_user }}
+  changed_when: false
+
+- name: Create install directories
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - "{{ ao_root }}"
+    - "{{ ao_root }}/pki"
+    - "{{ ao_root }}/secrets"
+    - "{{ ao_root }}/config"
+    - "{{ ao_root }}/volumes"
+    - "{{ ao_root }}/quadlet"
+    - /home/{{ ao_user }}/.config/containers/systemd
+
+- name: Create podman network for non-pod mode (always created, harmless)
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.command: podman network exists ao
+  register: ao_net
+  changed_when: false
+  failed_when: false
+
+- name: Create ao network
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.command: podman network create ao
+  when: ao_net.rc != 0
+  changed_when: true
+
+- name: Install pull secret where rootless podman finds it by default
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.copy:
+    src: "{{ ao_pull_secret }}"
+    dest: /home/{{ ao_user }}/.config/containers/auth.json
+    mode: "0600"
+  when: ao_pull_secret | length > 0
+
+- name: Pull images
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.command: podman pull --quiet {{ item }}
+  loop:
+    - "{{ ao_image_postgres }}"
+    - "{{ ao_image_redis }}"
+    - "{{ ao_image_temporal }}"
+    - "{{ ao_image_backend }}"
+    - "{{ ao_image_ui }}"
+  when: ao_pull_images | bool
+  changed_when: false

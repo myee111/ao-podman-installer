@@ -1,0 +1,129 @@
+worker_processes auto;
+error_log /dev/stderr notice;
+pid /tmp/nginx.pid;
+
+include /usr/share/nginx/modules/*.conf;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    client_body_temp_path /tmp/client_body;
+    proxy_temp_path /tmp/proxy;
+    fastcgi_temp_path /tmp/fastcgi;
+    uwsgi_temp_path /tmp/uwsgi;
+    scgi_temp_path /tmp/scgi;
+
+    log_format main '$remote_addr - $remote_user [$time_local] "$request" '
+                    '$status $body_bytes_sent "$http_referer" '
+                    '"$http_user_agent" "$http_x_forwarded_for"';
+    access_log /dev/stdout main;
+
+    sendfile on;
+    tcp_nopush on;
+    keepalive_timeout 65;
+    types_hash_max_size 4096;
+
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+
+    server {
+        listen 8443 default_server ssl;
+        listen [::]:8443 default_server ssl;
+        server_name _;
+        root /opt/app-root/src;
+
+        ssl_certificate /certs/public/tls.crt;
+        ssl_certificate_key /certs/public/tls.key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_session_cache shared:AO:10m;
+
+        # Server hardening
+        server_tokens off;
+        client_max_body_size 120m;
+        client_body_timeout 120s;
+
+        # Gzip compression
+        gzip on;
+        gzip_types text/plain text/css application/json application/javascript text/xml application/xml application/xml+rss text/javascript;
+
+        # Security headers
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-XSS-Protection "1; mode=block" always;
+        add_header Content-Security-Policy "frame-ancestors 'self'" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+        # SPA fallback
+        location / {
+            try_files $uri $uri/ /index.html;
+        }
+
+        # Proxy backend paths (API, docs). /metrics is deliberately not proxied.
+        location ~ ^/(api_docs|api|docs) {
+{% if ao_pod_enabled %}
+            proxy_pass https://127.0.0.1:8000;
+{% else %}
+            proxy_pass https://backend.ao.svc:8000;
+{% endif %}
+            proxy_ssl_verify on;
+            proxy_ssl_protocols TLSv1.2 TLSv1.3;
+            proxy_ssl_trusted_certificate /certs/ca/ca.crt;
+            proxy_ssl_certificate /certs/service/tls.crt;
+            proxy_ssl_certificate_key /certs/service/tls.key;
+            proxy_ssl_name backend.ao.svc;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_connect_timeout 60s;
+            proxy_send_timeout 60s;
+            proxy_read_timeout 60s;
+        }
+
+        # Proxy WebSocket connections to backend service
+        location /ws {
+{% if ao_pod_enabled %}
+            proxy_pass https://127.0.0.1:8000;
+{% else %}
+            proxy_pass https://backend.ao.svc:8000;
+{% endif %}
+            proxy_ssl_verify on;
+            proxy_ssl_protocols TLSv1.2 TLSv1.3;
+            proxy_ssl_trusted_certificate /certs/ca/ca.crt;
+            proxy_ssl_certificate /certs/service/tls.crt;
+            proxy_ssl_certificate_key /certs/service/tls.key;
+            proxy_ssl_name backend.ao.svc;
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection "upgrade";
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_connect_timeout 10s;
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
+        }
+
+        # Cache static assets (add_header in a location block overrides server-level
+        # headers, so security headers must be repeated here)
+        location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$ {
+            expires 1y;
+            add_header Cache-Control "public, immutable" always;
+            add_header X-Frame-Options "SAMEORIGIN" always;
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header X-XSS-Protection "1; mode=block" always;
+            add_header Content-Security-Policy "frame-ancestors 'self'" always;
+            add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        }
+
+        # Health check endpoint
+        location /health {
+            access_log off;
+            return 200 "healthy\n";
+        }
+    }
+}

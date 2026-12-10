@@ -1,0 +1,54 @@
+---
+- name: Collect service status
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.command: systemctl --user is-active ao-postgres ao-temporal ao-redis ao-backend ao-worker ao-background-worker ao-ui
+  register: ao_services
+  changed_when: false
+  failed_when: false
+
+- name: Assert all components are active
+  ansible.builtin.assert:
+    that: ao_services.stdout_lines | reject('equalto', 'active') | list | length == 0
+    fail_msg: "Not all AO components are active: {{ ao_services.stdout_lines }}"
+
+- name: Check the public endpoint on the host (no DNS assumption)
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.command: curl -sf --cacert {{ ao_root }}/pki/ca.crt --resolve {{ ao_hostname }}:443:127.0.0.1 https://{{ ao_hostname }}/health
+  register: ao_health
+  changed_when: false
+
+- name: Check API is reachable and answers through the proxy (expect 2xx/401/403, not 5xx)
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.command: curl -s -o /dev/null -w '%{http_code}' --cacert {{ ao_root }}/pki/ca.crt --resolve {{ ao_hostname }}:443:127.0.0.1 https://{{ ao_hostname }}/api/v1/healthz/live
+  register: ao_api
+  changed_when: false
+
+- name: Log in as admin through the public endpoint (proves DB + JWT + backend)
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.shell: |
+    PW=$(cat {{ ao_root }}/secrets/admin-password)
+    curl -s --cacert {{ ao_root }}/pki/ca.crt --resolve {{ ao_hostname }}:443:127.0.0.1 \
+      -X POST -H 'Content-Type: application/json' \
+      -d "{\"username\":\"admin\",\"password\":\"$PW\"}" \
+      -o /dev/null -w '%{http_code}' \
+      https://{{ ao_hostname }}/api/v1/auth/login
+  register: ao_login
+  changed_when: false
+  no_log: true
+
+- name: Assert admin login returned 200
+  ansible.builtin.assert:
+    that: ao_login.stdout == '200'
+    fail_msg: "Admin login failed (HTTP {{ ao_login.stdout }}) — check backend logs: podman logs backend"
+
+- name: Print access details
+  ansible.builtin.debug:
+    msg:
+      - "AO is up at {{ ao_public_url }}"
+      - "API probe: HTTP {{ ao_api.stdout }} (2xx/401/403 = healthy)"
+      - "Admin password: podman secret inspect admin-password (or ~/ao/secrets/admin-password, mode 0600)"
+      - "CA cert to trust: {{ ao_root }}/pki/ca.crt — or use ao_tls_mode: provided"

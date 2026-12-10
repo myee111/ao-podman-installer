@@ -1,0 +1,140 @@
+---
+# Backend DB migration + seed, then the three app components. One-shot steps
+# mutate; the deployed services are idempotent systemd units.
+- name: Deploy component start wrappers
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.template:
+    src: component-start.sh.j2
+    dest: "{{ ao_root }}/config/{{ item.name }}-start.sh"
+    mode: "0755"
+  vars:
+    ao_component_name: "{{ item.name }}"
+  loop:
+    - { name: backend }
+    - { name: worker }
+    - { name: background-worker }
+
+- name: Backend schema migration and seed (one-shot)
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.shell: |
+    set -e
+    PODARGS=""
+    {% if ao_pod_enabled %}
+    PODARGS="--pod ao"
+    {% else %}
+    PODARGS="--network ao"
+    {% endif %}
+    podman run --rm $PODARGS \
+      -e TMPDIR=/tmp -e COMPONENT_MODE=api \
+      -e APP_DB_HOST=postgres.ao.svc -e APP_DB_PORT=5432 -e APP_DB_SSL_MODE=disable \
+      -e APP_DB_POOL_SIZE=10 -e APP_DB_MAX_OVERFLOW=5 -e APP_DB_POOL_TIMEOUT_SECONDS=5 \
+      -e APP_DB_NAME=orchestrator -e APP_DB_USER=ao_orchestrator \
+      -e APP_JWT_PRIVATE_KEY_PATH=/etc/automation-orchestrator/secrets/jwt-primary.pem \
+      -e APP_SECRET_ENCRYPTION_KEY_PATH=/etc/automation-orchestrator/secrets/secret-encryption-key \
+      --secret pg-app-password,type=env,target=APP_DB_PASSWORD \
+      --secret jwt-primary.pem,target=/etc/automation-orchestrator/secrets/jwt-primary.pem \
+      --secret jwt-backup.pem,target=/etc/automation-orchestrator/secrets/jwt-backup.pem \
+      --secret secret-encryption-key,target=/etc/automation-orchestrator/secrets/secret-encryption-key \
+      --secret admin-password,target=/etc/automation-orchestrator/initial-admin-password/password \
+      -e APP_JWT_BACKUP_KEYS='[{"key_id":"orchestrator-backup","key_path":"/etc/automation-orchestrator/secrets/jwt-backup.pem"}]' \
+      -e APP_ADMIN_PASSWORD_PATH=/etc/automation-orchestrator/initial-admin-password/password \
+      --entrypoint sh \
+      {{ ao_image_backend }} -c 'python -m alembic upgrade head && run-seed'
+  register: backend_migrate
+  changed_when: true
+
+- name: Seed builtin workflows (one-shot)
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.shell: |
+    set -e
+    PODARGS=""
+    {% if ao_pod_enabled %}
+    PODARGS="--pod ao"
+    {% else %}
+    PODARGS="--network ao"
+    {% endif %}
+    podman run --rm $PODARGS \
+      -e TMPDIR=/tmp -e COMPONENT_MODE=worker \
+      -e APP_DB_HOST=postgres.ao.svc -e APP_DB_PORT=5432 -e APP_DB_SSL_MODE=disable \
+      -e APP_DB_POOL_SIZE=10 -e APP_DB_MAX_OVERFLOW=5 -e APP_DB_POOL_TIMEOUT_SECONDS=5 \
+      -e APP_DB_NAME=orchestrator -e APP_DB_USER=ao_orchestrator \
+      -e APP_CACHE_HOST=redis.ao.svc -e APP_CACHE_PORT=6379 \
+      -e APP_TEMPORAL_ADDRESS=temporal.ao.svc:7233 -e APP_TEMPORAL_NAMESPACE=default \
+      -e APP_OUTPUT_FORMAT=json \
+      -e APP_JWT_PRIVATE_KEY_PATH=/etc/automation-orchestrator/secrets/jwt-primary.pem \
+      -e APP_SECRET_ENCRYPTION_KEY_PATH=/etc/automation-orchestrator/secrets/secret-encryption-key \
+      -e APP_WORKFLOW_BASE_URL=https://backend.ao.svc:8000/api/v1 \
+      -e APP_TOOL_MANAGER_BASE_URL=https://backend.ao.svc:8000/api/v1 \
+      -e APP_APPROVALS_API_BASE_URL=https://backend.ao.svc:8000/api/v1 \
+      -e APP_FORMS_API_BASE_URL=https://backend.ao.svc:8000/api/v1 \
+      -e APP_AGENT_ORCHESTRATOR_BASE_URL=https://backend.ao.svc:8000/api/v1 \
+      -e APP_S2S_TLS_ENABLED=true \
+      -e APP_S2S_TLS_CA_CERT_PATH=/certs/ca/ca.crt \
+      -e APP_S2S_TLS_CERT_PATH=/certs/service/tls.crt \
+      -e APP_S2S_TLS_KEY_PATH=/certs/service/tls.key \
+      --secret pg-app-password,type=env,target=APP_DB_PASSWORD \
+      --secret redis-password,type=env,target=APP_CACHE_PASSWORD \
+      --secret jwt-primary.pem,target=/etc/automation-orchestrator/secrets/jwt-primary.pem \
+      --secret jwt-backup.pem,target=/etc/automation-orchestrator/secrets/jwt-backup.pem \
+      --secret secret-encryption-key,target=/etc/automation-orchestrator/secrets/secret-encryption-key \
+      --secret worker-tls.crt,target=/certs/service/tls.crt \
+      --secret worker-tls.key,target=/certs/service/tls.key \
+      --secret ao-ca.crt,target=/certs/ca/ca.crt \
+      --entrypoint run-seed \
+      {{ ao_image_backend }} --only builtin_workflows --strict
+  register: builtin_seed
+  changed_when: true
+
+- name: Deploy app component quadlets
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.template:
+    src: ao-component.container.j2
+    dest: /home/{{ ao_user }}/.config/containers/systemd/ao-{{ item.name }}.container
+    mode: "0644"
+  vars:
+    ao_component_name: "{{ item.name }}"
+    ao_component_mode: "{{ item.mode }}"
+    ao_component_description: "{{ item.desc }}"
+    ao_component_command: ""
+    ao_component_mem: "{{ item.mem }}"
+    ao_metrics_worker_port: "{{ item.metrics_port }}"
+  loop:
+    - { name: backend, mem: "{{ ao_mem_backend }}", mode: api, desc: "API", metrics_port: 9090 }
+    - { name: worker, mem: "{{ ao_mem_worker }}", mode: worker, desc: "App worker", metrics_port: "{{ ao_worker_metrics_port }}" }
+    - { name: background-worker, mem: "{{ ao_mem_background_worker }}", mode: worker, desc: "Background worker", metrics_port: "{{ ao_background_worker_metrics_port }}" }
+
+- name: Reload user systemd
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+
+- name: Start app components (backend first, then workers)
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.systemd_service:
+    name: "ao-{{ item }}"
+    state: started
+    enabled: true
+    scope: user
+  loop:
+    - backend
+    - worker
+    - background-worker
+
+- name: Wait for the backend mTLS health probe to pass
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.command: >
+    podman exec backend python3 -c
+    "import ssl,urllib.request;ctx=ssl.create_default_context(cafile='/certs/ca/ca.crt');ctx.check_hostname=False;ctx.load_cert_chain('/certs/service/tls.crt','/certs/service/tls.key');urllib.request.urlopen('https://localhost:8000/healthz/live',context=ctx,timeout=5)"
+  register: backend_health
+  retries: 60
+  delay: 5
+  until: backend_health.rc == 0
+  changed_when: false

@@ -1,0 +1,67 @@
+[Unit]
+Description=Automation Orchestrator {{ ao_component_description }}
+
+[Container]
+Image={{ ao_image_backend }}
+ContainerName={{ ao_component_name }}
+{% if ao_pod_enabled %}
+Pod=ao.pod
+{% else %}
+Network=ao
+NetworkAlias={{ ao_component_name }}.ao.svc
+{% endif %}
+
+Environment=TMPDIR=/tmp
+Environment=COMPONENT_MODE={{ ao_component_mode }}
+Environment=APP_CACHE_HOST=redis.ao.svc
+Environment=APP_CACHE_PORT=6379
+Environment=APP_TEMPORAL_ADDRESS=temporal.ao.svc:7233
+Environment=APP_TEMPORAL_NAMESPACE=default
+Environment=APP_OUTPUT_FORMAT=json
+Environment=APP_DB_HOST=postgres.ao.svc
+Environment=APP_DB_PORT=5432
+Environment=APP_DB_SSL_MODE=disable
+Environment=APP_DB_POOL_SIZE=10
+Environment=APP_DB_MAX_OVERFLOW=5
+Environment=APP_DB_POOL_TIMEOUT_SECONDS=5
+Environment=APP_DB_NAME=orchestrator
+Environment=APP_DB_USER=ao_orchestrator
+Environment=APP_JWT_PRIVATE_KEY_PATH=/etc/automation-orchestrator/secrets/jwt-primary.pem
+Environment=APP_SECRET_ENCRYPTION_KEY_PATH=/etc/automation-orchestrator/secrets/secret-encryption-key
+Environment=APP_WORKFLOW_BASE_URL=https://backend.ao.svc:8000/api/v1
+Environment=APP_TOOL_MANAGER_BASE_URL=https://backend.ao.svc:8000/api/v1
+Environment=APP_APPROVALS_API_BASE_URL=https://backend.ao.svc:8000/api/v1
+Environment=APP_FORMS_API_BASE_URL=https://backend.ao.svc:8000/api/v1
+Environment=APP_AGENT_ORCHESTRATOR_BASE_URL=https://backend.ao.svc:8000/api/v1
+Environment=APP_S2S_TLS_ENABLED=true
+Environment=APP_S2S_TLS_CA_CERT_PATH=/certs/ca/ca.crt
+Environment=APP_S2S_TLS_CERT_PATH=/certs/service/tls.crt
+Environment=APP_S2S_TLS_KEY_PATH=/certs/service/tls.key
+Environment=APP_SERVER_PUBLIC_URL={{ ao_public_url }}
+{% if ao_component_name == 'background-worker' %}
+Environment=APP_BACKGROUND_WORKER_MAX_CONCURRENT_ACTIVITIES=10
+{% endif %}
+{% if ao_component_name in ['worker', 'background-worker'] %}
+Environment=APP_METRICS_WORKER_PORT={{ ao_metrics_worker_port }}
+{% endif %}
+Secret=pg-app-password,type=env,target=APP_DB_PASSWORD
+Secret=redis-password,type=env,target=APP_CACHE_PASSWORD
+Secret=jwt-primary.pem,type=mount,target=/etc/automation-orchestrator/secrets/jwt-primary.pem
+Secret=jwt-backup.pem,type=mount,target=/etc/automation-orchestrator/secrets/jwt-backup.pem
+Secret=secret-encryption-key,type=mount,target=/etc/automation-orchestrator/secrets/secret-encryption-key
+Secret={{ ao_component_name }}-tls.crt,type=mount,target=/certs/service/tls.crt
+Secret={{ ao_component_name }}-tls.key,type=mount,target=/certs/service/tls.key
+Secret=ao-ca.crt,type=mount,target=/certs/ca/ca.crt
+Volume={{ ao_root }}/config/{{ ao_component_name }}-start.sh:/opt/start.sh:ro,Z
+Entrypoint=/opt/start.sh
+Tmpfs=/tmp
+ReadOnly=true
+DropCapability=ALL
+Memory={{ ao_component_mem }}m
+
+[Service]
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

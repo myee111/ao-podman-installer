@@ -1,0 +1,54 @@
+# Copy to all.yml and edit for your environment. No environment-specific
+# defaults are baked into the roles.
+
+# --- required ---------------------------------------------------------------
+# FQDN or IP the UI/API will be reached at. Must resolve from your browser.
+ao_hostname: ao.example.com
+# Path to a Red Hat pull secret (cloud.redhat.com) on the CONTROL machine.
+# Leave empty if the host is already logged in to registry.redhat.io.
+ao_pull_secret: ""
+
+# --- optional ---------------------------------------------------------------
+ao_public_url: "https://{{ ao_hostname }}"
+
+# TLS: "installer" (private CA + issued cert, default) or "provided"
+# (paths are on the CONTROL machine; copied to the host).
+ao_tls_mode: installer
+ao_tls_cert: ""
+ao_tls_key: ""
+
+# Install into one pod (SQLite-of-AO). See README "Pod layout" for the toggle.
+ao_pod_enabled: true
+
+# Metrics ports in pod mode. Temporal's is ours to choose (we render its
+# config). The workers' is honored by the images via APP_METRICS_WORKER_PORT
+# (verified in the backend image config: default 9090, settable per component).
+# Keep these distinct or the shared pod network namespace will collide.
+ao_temporal_metrics_port: 9091
+ao_worker_metrics_port: 9092
+ao_background_worker_metrics_port: 9093
+
+# Image digests (identical to the operator's relatedImages, operator 2026.8)
+ao_image_backend: registry.redhat.io/ansible-automation-platform/automation-orchestrator-backend-rhel9@sha256:0dfca2988cffc883de195683c86c6bbe8b39991c4bdf92e4476af87029b47794
+ao_image_temporal: registry.redhat.io/ansible-automation-platform/automation-orchestrator-temporal-rhel9@sha256:7b47fe9029123f5bd1cc172fe4231450c3f1f7ceffa5e49bd3928b7504eacfd9
+ao_image_ui: registry.redhat.io/ansible-automation-platform/automation-orchestrator-ui-rhel9@sha256:4a200b17065cd61ade5bc6d6884801eea85ba3ad150818cbecb7fb9738aaf932
+ao_image_redis: registry.redhat.io/rhel9/redis-6@sha256:4e220dbc3218fa19513de06b94f6bb16c2d6a52aa9d002393d11d6976ce81a94
+ao_image_postgres: registry.redhat.io/rhel9/postgresql-15@sha256:765245f7e76b015f7bf99514dcae7f2769ca87ea91f05036a512d9db36e40316
+
+# Sizing / limits
+ao_pg_volume_size: 20
+# Memory limits (MiB) per component
+ao_mem_backend: 2048
+ao_mem_worker: 2048
+ao_mem_background_worker: 2048
+ao_mem_temporal: 4096
+ao_mem_ui: 512
+ao_mem_redis: 256
+ao_mem_postgres: 2048
+
+# User that owns the install on the host (passwordless sudo)
+ao_user: ansible
+
+# Set false to skip pulling/refreshing images (e.g. disconnected host that
+# already has them, or offline re-runs)
+ao_pull_images: true

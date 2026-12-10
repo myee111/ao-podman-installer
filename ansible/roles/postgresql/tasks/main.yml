@@ -1,0 +1,86 @@
+---
+- name: Deploy the pod unit
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.template:
+    src: ao.pod.j2
+    dest: /home/{{ ao_user }}/.config/containers/systemd/ao.pod
+    mode: "0644"
+  when: ao_pod_enabled | bool
+
+- name: Deploy the postgres quadlet
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.template:
+    src: ao-postgres.container.j2
+    dest: /home/{{ ao_user }}/.config/containers/systemd/ao-postgres.container
+    mode: "0644"
+
+- name: Reload user systemd to pick up quadlets
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+
+- name: Start the pod
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.systemd_service:
+    name: ao-pod
+    state: started
+    scope: user
+  when: ao_pod_enabled | bool
+
+- name: Start postgres
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.systemd_service:
+    name: ao-postgres
+    state: started
+    scope: user
+    enabled: true
+
+- name: Wait for postgres to accept connections
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.command: podman exec postgres pg_isready -U postgres
+  register: pg_ready
+  retries: 60
+  delay: 5
+  until: pg_ready.rc == 0
+  changed_when: false
+
+- name: Initialize temporal databases (idempotent)
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.shell: |
+    set -e
+    ENVFILE=$(mktemp {{ ao_root }}/secrets/pg-admin.XXXX.env)
+    chmod 600 "$ENVFILE"
+    trap 'rm -f "$ENVFILE"' EXIT
+    { printf 'PGPASSWORD='; tr -d '\n' < {{ ao_root }}/secrets/pg-admin-password; printf '\n'; } > "$ENVFILE"
+    for DB in temporal temporal_visibility; do
+      EXISTS=$(podman exec --env-file "$ENVFILE" postgres psql -U postgres -h 127.0.0.1 -lqt | cut -d'|' -f1 | tr -d ' ' | grep -xc "$DB" || true)
+      if [ "$EXISTS" = "0" ]; then
+        podman exec --env-file "$ENVFILE" postgres psql -U postgres -h 127.0.0.1 -v ON_ERROR_STOP=1 -c "CREATE DATABASE $DB OWNER ao_orchestrator"
+      fi
+      podman exec --env-file "$ENVFILE" postgres psql -U postgres -h 127.0.0.1 -v ON_ERROR_STOP=1 -c "ALTER DATABASE $DB OWNER TO ao_orchestrator"
+      podman exec --env-file "$ENVFILE" postgres psql -U postgres -h 127.0.0.1 -v ON_ERROR_STOP=1 -c "GRANT ALL PRIVILEGES ON DATABASE $DB TO ao_orchestrator"
+    done
+  register: pg_init
+  changed_when: "'CREATE DATABASE' in pg_init.stdout"
+
+- name: Create pgcrypto as the app owner of the orchestrator database
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.shell: |
+    set -e
+    ENVFILE=$(mktemp {{ ao_root }}/secrets/pg-app.XXXX.env)
+    chmod 600 "$ENVFILE"
+    trap 'rm -f "$ENVFILE"' EXIT
+    { printf 'PGPASSWORD='; tr -d '\n' < {{ ao_root }}/secrets/pg-app-password; printf '\n'; } > "$ENVFILE"
+    podman exec --env-file "$ENVFILE" postgres psql -U ao_orchestrator -h 127.0.0.1 -d orchestrator -v ON_ERROR_STOP=1 \
+      -c "CREATE EXTENSION IF NOT EXISTS pgcrypto"
+  register: pgcrypto
+  changed_when: "'CREATE EXTENSION' in pgcrypto.stdout"

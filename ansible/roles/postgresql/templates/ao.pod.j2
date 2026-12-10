@@ -1,0 +1,18 @@
+[Unit]
+Description=Automation Orchestrator pod
+
+[Pod]
+PodName=ao
+PublishPort=443:8443
+AddHost=backend.ao.svc:127.0.0.1
+AddHost=worker.ao.svc:127.0.0.1
+AddHost=background-worker.ao.svc:127.0.0.1
+AddHost=temporal.ao.svc:127.0.0.1
+AddHost=postgres.ao.svc:127.0.0.1
+AddHost=redis.ao.svc:127.0.0.1
+
+[Service]
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

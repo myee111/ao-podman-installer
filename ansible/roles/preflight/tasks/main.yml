@@ -1,0 +1,68 @@
+---
+# Fails fast, before any change to the host.
+- name: Check OS is RHEL 10
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] == 'RedHat'
+      - ansible_facts['distribution_major_version'] | int == 10
+    fail_msg: "This lab targets RHEL 10 (found {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }})"
+
+- name: Check architecture
+  ansible.builtin.assert:
+    that: ansible_facts['architecture'] in ['x86_64', 'aarch64']
+    fail_msg: "Unsupported architecture {{ ansible_facts['architecture'] }}"
+
+- name: Check CPUs
+  ansible.builtin.assert:
+    that: ansible_facts['processor_vcpus'] | int >= 4
+    fail_msg: "AO needs at least 4 vCPUs (found {{ ansible_facts['processor_vcpus'] }})"
+
+- name: Check memory
+  ansible.builtin.assert:
+    that: ansible_facts['memtotal_mb'] | int >= 15000
+    fail_msg: "AO needs at least 16 GB RAM (found {{ ansible_facts['memtotal_mb'] }} MB)"
+
+- name: Check disk free on /home
+  ansible.builtin.assert:
+    that: ansible_facts['mounts'] | selectattr('mount', 'equalto', '/home') | map(attribute='size_available') | first | default(ansible_facts['mounts'] | selectattr('mount', 'equalto', '/') | map(attribute='size_available') | first) | int >= 42949672960
+    fail_msg: "Need at least 40 GB free on /home (or /) for images and the PG volume"
+
+- name: Check podman is present and new enough
+  become: true
+  ansible.builtin.shell: podman --version
+  register: podman_version
+  changed_when: false
+  failed_when: podman_version.rc != 0 or ((podman_version.stdout | trim | regex_replace('^podman version ', '')) is version('5.4', '<'))
+
+- name: Check subuid and subgid ranges exist for the service user
+  become: true
+  ansible.builtin.shell: "grep -q '^{{ ao_user }}:' /etc/subuid && grep -q '^{{ ao_user }}:' /etc/subgid"
+  changed_when: false
+
+- name: Check port 443 is free (or held by our own rootless podman pasta)
+  become: true
+  ansible.builtin.shell: |
+    if ss -ltnp | grep -E '(:|\.)443 ' | grep -vqE 'pasta|podman'; then
+      exit 1
+    fi
+  changed_when: false
+  failed_when: false
+  register: port_443_check
+
+- name: Report port 443 status
+  ansible.builtin.assert:
+    that: port_443_check.rc == 0
+    fail_msg: "Port 443 is already in use on this host"
+
+- name: Check SELinux is enforcing
+  become: true
+  ansible.builtin.shell: getenforce
+  register: selinux_mode
+  changed_when: false
+  failed_when: selinux_mode.stdout | trim != 'Enforcing'
+
+- name: Check SSH sudo works for the service user
+  ansible.builtin.command: id
+  become: true
+  become_user: "{{ ao_user }}"
+  changed_when: false

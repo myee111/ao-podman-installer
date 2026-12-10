@@ -1,0 +1,31 @@
+[Unit]
+Description=Automation Orchestrator UI
+After=ao-backend.service
+
+[Container]
+Image={{ ao_image_ui }}
+ContainerName=ui
+{% if ao_pod_enabled %}
+Pod=ao.pod
+{% else %}
+Network=ao
+PublishPort=443:8443
+AddHost=backend.ao.svc:{{ ao_backend_ip }}
+{% endif %}
+Volume={{ ao_root }}/config/nginx.conf:/etc/nginx/nginx.conf:ro,Z
+Volume={{ ao_root }}/config/public-tls.crt:/certs/public/tls.crt:ro,Z
+Secret=public-tls.key,type=mount,target=/certs/public/tls.key
+Secret=ui-tls.crt,type=mount,target=/certs/service/tls.crt
+Secret=ui-tls.key,type=mount,target=/certs/service/tls.key
+Secret=ao-ca.crt,type=mount,target=/certs/ca/ca.crt
+Tmpfs=/tmp
+ReadOnly=true
+DropCapability=ALL
+Memory={{ ao_mem_ui }}m
+
+[Service]
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

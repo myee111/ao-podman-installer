@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+export APP_JWT_BACKUP_KEYS='[{"key_id":"orchestrator-backup","key_path":"/etc/automation-orchestrator/secrets/jwt-backup.pem"}]'
+{% if ao_component_name == 'backend' %}
+export APP_S2S_TLS_CN_ALLOWLIST='["backend.ao.svc","worker.ao.svc","background-worker.ao.svc","temporal.ao.svc"]'
+exec start-api --host '' --ssl-certfile /certs/service/tls.crt --ssl-keyfile /certs/service/tls.key --ssl-ca-certs /certs/ca/ca.crt --ssl-cert-reqs 2
+{% elif ao_component_name == 'worker' %}
+exec start-worker
+{% elif ao_component_name == 'background-worker' %}
+exec start-background-worker
+{% endif %}

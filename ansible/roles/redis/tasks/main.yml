@@ -1,0 +1,42 @@
+---
+- name: Install redis start wrapper
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.copy:
+    src: redis-start.sh
+    dest: "{{ ao_root }}/config/redis-start.sh"
+    mode: "0755"
+
+- name: Deploy the redis quadlet
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.template:
+    src: ao-redis.container.j2
+    dest: /home/{{ ao_user }}/.config/containers/systemd/ao-redis.container
+    mode: "0644"
+
+- name: Reload user systemd
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+
+- name: Start redis
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.systemd_service:
+    name: ao-redis
+    state: started
+    enabled: true
+    scope: user
+
+- name: Wait for redis to answer PING
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.shell: podman exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" ping' 2>/dev/null | grep -q PONG
+  register: redis_ping
+  retries: 30
+  delay: 2
+  until: redis_ping.rc == 0
+  changed_when: false

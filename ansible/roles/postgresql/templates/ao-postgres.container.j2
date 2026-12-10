@@ -1,0 +1,27 @@
+[Unit]
+Description=Automation Orchestrator managed PostgreSQL
+After=network.target
+
+[Container]
+Image={{ ao_image_postgres }}
+ContainerName=postgres
+{% if ao_pod_enabled %}
+Pod=ao.pod
+{% else %}
+Network=ao
+NetworkAlias=postgres.ao.svc
+{% endif %}
+Environment=POSTGRESQL_USER=ao_orchestrator
+Environment=POSTGRESQL_DATABASE=orchestrator
+Environment=POSTGRESQL_MAX_CONNECTIONS=300
+Secret=pg-admin-password,type=env,target=POSTGRESQL_ADMIN_PASSWORD
+Secret=pg-app-password,type=env,target=POSTGRESQL_PASSWORD
+Volume=ao-pgdata:/var/lib/pgsql/data
+Memory={{ ao_mem_postgres }}m
+
+[Service]
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

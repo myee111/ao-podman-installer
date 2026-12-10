@@ -1,0 +1,17 @@
+---
+- name: Install Automation Orchestrator on Podman
+  hosts: aoservers
+  gather_facts: true
+  vars:
+    ao_root: /home/{{ ao_user }}/ao
+  roles:
+    - preflight
+    - host
+    - pki
+    - secrets
+    - postgresql
+    - temporal
+    - redis
+    - backend
+    - ui
+    - verify

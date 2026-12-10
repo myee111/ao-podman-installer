@@ -1,0 +1,99 @@
+---
+# Internal CA and service certificates, generated once on the host.
+# Re-running regenerates nothing; AO cert rotation is out of scope for this lab.
+- name: Set PKI facts
+  ansible.builtin.set_fact:
+    ao_san: "DNS:backend.ao.svc,DNS:worker.ao.svc,DNS:background-worker.ao.svc,DNS:temporal.ao.svc,DNS:postgres.ao.svc,DNS:redis.ao.svc,DNS:localhost,IP:127.0.0.1"
+
+- name: Generate service-CA key and cert if missing
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.shell: |
+    set -e
+    cd {{ ao_root }}/pki
+    if [ ! -f ca.key ]; then
+      openssl genrsa -out ca.key 4096
+      openssl req -x509 -new -key ca.key -days 3650 \
+        -subj "/O=AO Lab/CN=AO Internal CA" \
+        -addext "basicConstraints=critical,CA:TRUE" \
+        -addext "keyUsage=critical,keyCertSign,cRLSign" \
+        -addext "subjectKeyIdentifier=hash" \
+        -out ca.crt
+      echo CHANGED
+    fi
+  register: ca_gen
+  changed_when: "'CHANGED' in ca_gen.stdout"
+
+- name: Generate service certificates if missing
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.shell: |
+    set -e
+    cd {{ ao_root }}/pki
+    if [ ! -f {{ item }}.key ]; then
+      openssl genrsa -out {{ item }}.key 2048
+      openssl req -new -key {{ item }}.key -subj "/O=AO Lab/CN={{ item }}.ao.svc" -out {{ item }}.csr
+      { printf '[v3]\n'
+        printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth,clientAuth\nsubjectAltName={{ ao_san }}\nsubjectKeyIdentifier=hash\n'; } > {{ item }}.ext
+      openssl x509 -req -in {{ item }}.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+        -days 3650 -sha256 \
+        -extensions v3 \
+        -extfile {{ item }}.ext \
+        -out {{ item }}.crt
+      rm -f {{ item }}.csr {{ item }}.ext
+      echo CHANGED
+    fi
+  loop:
+    - backend
+    - worker
+    - background-worker
+    - temporal
+    - ui
+  register: svc_gen
+  changed_when: "'CHANGED' in svc_gen.stdout"
+
+- name: Handle provided public TLS cert
+  when: ao_tls_mode == 'provided'
+  block:
+    - name: Copy provided cert and key
+      become: true
+      become_user: "{{ ao_user }}"
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ ao_root }}/pki/{{ item.dest }}"
+        mode: "0600"
+      loop:
+        - { src: "{{ ao_tls_cert }}", dest: public.crt }
+        - { src: "{{ ao_tls_key }}", dest: public.key }
+
+- name: Generate installer-issued public cert if missing
+  when: ao_tls_mode == 'installer'
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.shell: |
+    set -e
+    cd {{ ao_root }}/pki
+    if [ ! -f public.key ]; then
+      openssl genrsa -out public.key 2048
+      openssl req -new -key public.key -subj "/O=AO Lab/CN={{ ao_hostname }}" -out public.csr
+      { printf '[v3]\n'
+        printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:{{ ao_hostname }}\nsubjectKeyIdentifier=hash\n'; } > public.ext
+      openssl x509 -req -in public.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+        -days 3650 -sha256 \
+        -extensions v3 \
+        -extfile public.ext \
+        -out public.crt
+      rm -f public.csr public.ext
+      echo CHANGED
+    fi
+  register: pub_gen
+  changed_when: "'CHANGED' in pub_gen.stdout"
+
+- name: Lock down PKI permissions
+  become: true
+  become_user: "{{ ao_user }}"
+  ansible.builtin.file:
+    path: "{{ ao_root }}/pki"
+    state: directory
+    mode: "0700"
+    recurse: false
