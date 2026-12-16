@@ -17,7 +17,7 @@
 
 - name: Apply the sysctl now
   become: true
-  ansible.builtin.sysctl:
+  ansible.posix.sysctl:
     name: net.ipv4.ip_unprivileged_port_start
     value: "80"
     sysctl_set: true

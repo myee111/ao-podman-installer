@@ -35,7 +35,8 @@ pinned by digest. Nothing is rebuilt or modified for Podman.
 4. Outbound HTTPS to `registry.redhat.io` (or a mirror/disconnected bundle)
    plus credentials. `pull-secret.txt` from cloud.redhat.com works — pass its
    path as `ao_pull_secret`.
-5. Ansible >= 2.15 on the control machine (your laptop is fine).
+5. Ansible >= 2.15 on the control machine (your laptop is fine), plus the
+   `ansible.posix` collection: `ansible-galaxy collection install -r ansible/requirements.yml`.
 
 Everything AO-specific lives in `ansible/`. The `examples/` directory contains
 environment-specific helpers (currently a GCP provisioning script) that are
@@ -46,6 +47,7 @@ environment-specific helpers (currently a GCP provisioning script) that are
 ```bash
 cp ansible/inventory.ini.example ansible/inventory.ini
 cp ansible/group_vars/all.yml.example ansible/group_vars/all.yml
+ansible-galaxy collection install -r ansible/requirements.yml
 $EDITOR ansible/inventory.ini ansible/group_vars/all.yml   # set ansible_host, ao_hostname, ao_pull_secret
 ansible-playbook -i ansible/inventory.ini ansible/install.yml
 ```
